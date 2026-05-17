@@ -25,8 +25,8 @@ type UserRepository interface {
 }
 
 type virtualDB struct {
-	dbFailureRate    float64
-	notificationChan *chan int
+	dbFailureRate    float32
+	notificationChan chan int
 	outboxMu         sync.RWMutex
 	outboxTable      []Entry
 	rowLocks         sync.Map
@@ -44,7 +44,7 @@ func (db *virtualDB) ReadOutbox(idx int) (string, error) {
 	return entry.Payload, nil
 }
 
-func newVirtualDB(dbFailureRate float64, notificationChan *chan int) *virtualDB {
+func newVirtualDB(dbFailureRate float32, notificationChan chan int) *virtualDB {
 	return &virtualDB{
 		dbFailureRate:    dbFailureRate,
 		notificationChan: notificationChan,
@@ -60,7 +60,7 @@ func (db *virtualDB) writeToUserTableWithError(id string, payload string) error 
 		db.userTable[id] = payload
 		return nil
 	}
-	if rand.Float64() < db.dbFailureRate {
+	if rand.Float32() < db.dbFailureRate {
 		return storageEngineError
 	}
 
@@ -88,7 +88,7 @@ func (db *virtualDB) CreateWithOutbox(id string, payload string) error {
 	defer db.outboxMu.Unlock()
 
 	db.outboxTable = append(db.outboxTable, entry)
-	*db.notificationChan <- entry.ID
+	db.notificationChan <- entry.ID
 
 	return nil
 }

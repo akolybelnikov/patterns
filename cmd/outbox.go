@@ -18,12 +18,27 @@ var outboxCmd = &cobra.Command{
 		}
 		defer func(logger *zap.Logger) { _ = logger.Sync() }(logger)
 
-		numPods, err := cmd.Flags().GetInt8("pods")
+		numPods, err := cmd.Flags().GetInt("pods")
 		if err != nil {
 			panic(err)
 		}
 
-		err = outbox.New(logger, numPods).Run()
+		enabled, err := cmd.Flags().GetBool("enable")
+		if err != nil {
+			panic(err)
+		}
+
+		healthy, err := cmd.Flags().GetInt64("healthy")
+		if err != nil {
+			panic(err)
+		}
+
+		failure, err := cmd.Flags().GetFloat32("failure")
+		if err != nil {
+			panic(err)
+		}
+
+		err = outbox.New(logger, numPods, enabled, healthy, failure).Run()
 		if err != nil {
 			logger.Fatal("Failed to run outbox app", zap.Error(err))
 		}
@@ -32,5 +47,8 @@ var outboxCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(outboxCmd)
-	outboxCmd.Flags().Int8("pods", 3, "Number of pods in the simulation; defaults to 3")
+	outboxCmd.Flags().Int("pods", 3, "Number of pods in the simulation; defaults to 3")
+	outboxCmd.Flags().Bool("enable", true, "Disable outbox pattern; defaults to false")
+	outboxCmd.Flags().Int64("healthy", 15, "Healthy state of Kafka; defaults to 15")
+	outboxCmd.Flags().Float32("failure", 0, "DB failure rate; defaults to 0")
 }

@@ -17,54 +17,57 @@ type message struct {
 }
 
 type App struct {
-	kafka         KafkaClient
-	kafkaHealthy  bool
-	logger        *zap.Logger
-	numPods       int8
-	outboxChan    chan int
-	outboxEnabled bool
-	receiveChan   chan []byte
-	retryMu       sync.Mutex
-	retryQueue    *list.List
-	userRepo      UserRepository
+	kafka                KafkaClient
+	kafkaHealthy         bool
+	kafkaHealthyInterval int64
+	logger               *zap.Logger
+	numPods              int
+	outboxChan           chan int
+	outboxEnabled        bool
+	receiveChan          chan []byte
+	retryMu              sync.Mutex
+	retryQueue           *list.List
+	userRepo             UserRepository
 }
 
-func New(logger *zap.Logger, numPods int8) *App {
+func New(logger *zap.Logger, numPods int, enabled bool, healthy int64, failure float32) *App {
 	outboxChan := make(chan int, numPods*100)
 	return &App{
-		kafka:         newKafkaClient(logger),
-		kafkaHealthy:  true,
-		logger:        logger,
-		numPods:       numPods,
-		outboxChan:    outboxChan,
-		outboxEnabled: true,
-		receiveChan:   make(chan []byte, 100*numPods),
-		retryMu:       sync.Mutex{},
-		retryQueue:    list.New(),
-		userRepo:      newVirtualDB(0.3, &outboxChan),
+		kafka:                newKafkaClient(logger),
+		kafkaHealthy:         true,
+		kafkaHealthyInterval: healthy,
+		logger:               logger,
+		numPods:              numPods,
+		outboxChan:           outboxChan,
+		outboxEnabled:        enabled,
+		receiveChan:          make(chan []byte, 100*numPods),
+		retryMu:              sync.Mutex{},
+		retryQueue:           list.New(),
+		userRepo:             newVirtualDB(failure, outboxChan),
 	}
 }
 
 func (a *App) Run() error {
-	a.logger.Info("Outbox app is running", zap.Int8("N of pods", a.numPods))
+	a.logger.Info("Outbox app is running", zap.Int("N of pods", a.numPods))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	a.receive()
-	a.kafka.Run()
+	a.kafka.Consume()
 	if a.outboxEnabled {
 		a.readOutbox()
 		a.startRetryWorker(ctx)
 	}
-	a.startSendWorker(ctx)
+	a.startSendWorker(ctx, 500*time.Millisecond)
+	a.startChaosEngine(ctx, time.Duration(a.kafkaHealthyInterval)*time.Second, 5*time.Second)
 	<-ctx.Done()
 
 	return nil
 }
 
-func (a *App) startSendWorker(ctx context.Context) {
+func (a *App) startSendWorker(ctx context.Context, frequency time.Duration) {
 	counter := 0
-	ticker := time.NewTicker(1 * time.Second)
+	ticker := time.NewTicker(frequency)
 	go func() {
 		for {
 			select {
@@ -166,6 +169,25 @@ func (a *App) startRetryWorker(ctx context.Context) {
 			select {
 			case <-ticker.C:
 				a.processRetryQueue()
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+}
+func (a *App) startChaosEngine(ctx context.Context, interval time.Duration, duration time.Duration) {
+	a.logger.Info("Chaos engine starting", zap.Duration("interval", interval))
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				a.kafkaHealthy = false
+				a.logger.Info("Chaos engine toggled Kafka health", zap.Bool("Kafka healthy", a.kafkaHealthy))
+				time.Sleep(duration)
+				a.kafkaHealthy = true
+				a.logger.Info("Chaos engine toggled Kafka health", zap.Bool("Kafka healthy", a.kafkaHealthy))
 			case <-ctx.Done():
 				return
 			}

@@ -7,7 +7,7 @@ import (
 )
 
 type KafkaClient interface {
-	Run()
+	Consume()
 	Send(message string, healthy bool) error
 }
 type kafkaClient struct {
@@ -30,7 +30,7 @@ func (k *kafkaClient) Send(id string, healthy bool) error {
 	return nil
 }
 
-func (k *kafkaClient) Run() {
+func (k *kafkaClient) Consume() {
 	go func() {
 		for id := range k.ids {
 			k.logger.Info("Received message from Kafka", zap.String("id", id))
